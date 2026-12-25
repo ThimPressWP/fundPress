@@ -96,7 +96,12 @@ if ( ! class_exists( 'DN_Assets' ) ) {
 			$donate_settings = apply_filters(
 				'donate_localize_object_settings',
 				array(
-					'settings'    => FP()->settings->_options,
+					// public on every page: never add the whole settings, they hold gateway secret keys
+					'settings'    => array(
+						'checkout' => array(
+							'lightbox_checkout' => FP()->settings->checkout->get( 'lightbox_checkout', 'no' ),
+						),
+					),
 					'i18n'        => donate_18n_languages(),
 					'ajaxurl'     => admin_url( 'admin-ajax.php?schema=donate-ajax' ),
 					'nonce'       => wp_create_nonce( 'thimpress_donate_nonce' ),
