@@ -28,8 +28,6 @@ defined( 'ABSPATH' ) || exit();
 	</table>
 </div>
 
-<input type="hidden" name="amount" value="<?php echo esc_attr( FP()->cart->cart_total ) ?>">
-
 <?php do_action( 'donate_after_checkout_cart' ); ?>
 
 <?php do_action( 'donate_after_cart_contents' ); ?>

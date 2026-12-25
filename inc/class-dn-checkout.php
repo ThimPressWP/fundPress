@@ -40,6 +40,7 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 				$amount = 0;
 				if ( isset( $_POST['donate_input_amount'] ) ) {
 					$amount = DN_Helpper::DN_sanitize_params_submitted( $_POST['donate_input_amount'] );
+					$amount = is_numeric( $amount ) ? (float) $amount : 0;
 				}
 
 				/* set global posted */
@@ -66,7 +67,7 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 						}
 					}
 
-					if ( $amount == 0 ) {
+					if ( $amount <= 0 ) {
 						throw new Exception( __( 'Please enter donation amount.', 'fundpress' ) );
 					}
 					if ( $campaign->type == 'fixed' && $amount > donate_goal_campagin( $campaign->id ) ) {
@@ -100,6 +101,13 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 					/* donate total */
 					if ( ( $donate_system === false && FP()->cart->cart_total == 0 ) || ( $donate_system === true && $amount <= 0 ) ) {
 						donate_add_notice( 'error', sprintf( '%s', __( 'Please enter donation amount.', 'fundpress' ) ) );
+					}
+
+					// a negative item would lower the charged total while other campaigns keep their full amount
+					foreach ( FP()->cart->cart_contents as $cart_content ) {
+						if ( $cart_content->total <= 0 ) {
+							throw new Exception( __( 'Please enter donation amount.', 'fundpress' ) );
+						}
 					}
 
 					/* VALIDATE POST FIELDS */
@@ -187,7 +195,8 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 						$cart->set_cart_information( $param );
 
 						$donate_id = $cart->donate_id;
-						if ( $donate_id && get_post( $donate_id ) ) {
+						// only a pending donation can be changed, a paid one must keep its total
+						if ( $donate_id && get_post_type( $donate_id ) === 'dn_donate' && get_post_status( $donate_id ) === 'donate-pending' ) {
 							$donate    = DN_Donate::instance( $donate_id );
 							$donate_id = $donate->update_information( $donor_id, $payment_method );
 							/* remove all old donate items */

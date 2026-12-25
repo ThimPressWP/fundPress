@@ -98,21 +98,17 @@ if ( ! class_exists( 'DN_Payment_Paypal' ) ) {
 					return;
 				}
 
-				// transaction object
-				$transaction_subject = stripcslashes( $_POST['custom'] );
-				$transaction_subject = json_decode( $transaction_subject );
+				// sanitize. Only read values from this array: it is what PayPal verifies.
+				$pay_verify = array( 'cmd' => '_notify-validate' ) + array_map( 'stripcslashes', $_POST );
 
-				$donate_id = $transaction_subject->donate_id;
-				if ( ! $donate_id ) {
+				// transaction object
+				$transaction_subject = json_decode( $pay_verify['custom'] );
+				$donate_id           = isset( $transaction_subject->donate_id ) ? absint( $transaction_subject->donate_id ) : 0;
+				if ( ! $donate_id || get_post_type( $donate_id ) !== 'dn_donate' ) {
 					return;
 				}
 
 				$donate = DN_Donate::instance( $donate_id );
-
-				// sanitize
-				$pay_verify = array_merge( array( 'cmd' => '_notify-validate' ), array_map( 'stripcslashes', $_POST ) );
-
-				$paypal_api_url = isset( $_POST['test_ipn'] ) && DN_Helpper::DN_sanitize_params_submitted( $_POST['test_ipn'] ) == 1 ? 'https://www.sandbox.paypal.com/cgi-bin/webscr' : 'https://www.paypal.com/cgi-bin/webscr';
 
 				$params   = array(
 					'body'        => $pay_verify,
@@ -122,22 +118,60 @@ if ( ! class_exists( 'DN_Payment_Paypal' ) ) {
 					'decompress'  => false,
 					'user-agent'  => 'Donation',
 				);
-				$response = wp_safe_remote_post( $paypal_api_url, $params );
+				$response = wp_safe_remote_post( $this->paypal_payment_url, $params );
 
 				if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) === 200 ) {
 					$body = wp_remote_retrieve_body( $response );
 
 					if ( strtolower( $body ) === 'verified' ) {
-						// payment status
-						$payment_status = strtolower( DN_Helpper::DN_sanitize_params_submitted( $_POST['payment_status'] ) );
-
-						if ( in_array( $payment_status, array( 'pending', 'completed' ) ) ) {
-							$status = 'donate-completed';
-							$donate->update_status( $status );
-						}
+						$this->process_verified_ipn( $donate, $pay_verify );
 					}
 				}
 			}
+		}
+
+		/**
+		 * Update donate by an IPN message that PayPal has verified.
+		 *
+		 * @param DN_Donate $donate
+		 * @param array $ipn
+		 */
+		protected function process_verified_ipn( $donate, $ipn ) {
+			$ipn = wp_parse_args(
+				array_map( 'sanitize_text_field', $ipn ),
+				array_fill_keys( array( 'payment_status', 'txn_id', 'business', 'receiver_email', 'receiver_id', 'mc_gross', 'mc_currency' ), '' )
+			);
+
+			$payment_status = strtolower( $ipn['payment_status'] );
+			if ( ! in_array( $payment_status, array( 'pending', 'completed' ), true ) || $donate->has_status( 'completed' ) ) {
+				return;
+			}
+
+			// receiver_email is the primary email of the account, the setting can be another email or the merchant ID
+			$receivers = array_map( 'strtolower', array( $ipn['business'], $ipn['receiver_email'], $ipn['receiver_id'] ) );
+			if ( ! $this->paypal_email || ! in_array( strtolower( trim( $this->paypal_email ) ), $receivers, true ) ) {
+				return;
+			}
+
+			if ( ! $ipn['txn_id'] || $this->is_transaction_used( $ipn['txn_id'] ) ) {
+				return;
+			}
+
+			$total   = round( (float) $donate->total, 2 );
+			$is_paid = $total > 0
+				&& (float) $ipn['mc_gross'] >= $total
+				&& strtoupper( $ipn['mc_currency'] ) === strtoupper( $donate->currency );
+
+			// money is not received yet, or is not enough
+			if ( $payment_status === 'pending' || ! $is_paid ) {
+				if ( ! $donate->has_status( 'processing' ) ) {
+					$donate->update_status( 'donate-processing' );
+				}
+				return;
+			}
+
+			$donate->update_meta( 'transaction_id', $ipn['txn_id'] );
+			$donate->update_status( 'donate-completed' );
 		}
 
 		/**

@@ -169,9 +169,9 @@ if ( ! class_exists( 'DN_Payment_Stripe' ) ) {
 
 					$response['message'] = __( 'Secret key and Publish key is invalid. Please contact administrator to setup Stripe payment.', 'fundpress' );
 				}
-				$amount = sanitize_text_field( $posted['amount'] );
+				$amount = (float) $donate->total;
 
-				if ( ! $amount ) {
+				if ( $amount <= 0 ) {
 					return array(
 						'status'  => 'failed',
 						'message' => __( 'Amount is required.', 'fundpress' ),
@@ -228,21 +228,32 @@ if ( ! class_exists( 'DN_Payment_Stripe' ) ) {
 			$retrieve = $stripe->checkout->sessions->retrieve( $checkout_session_id );
 			if ( $retrieve->payment_status === 'paid' ) {
 				$donate_id = $retrieve->metadata->fp_donate_id ?? 0;
-				$donate = DN_Donate::instance( $donate_id );
-				if ( ! $donate ) {
+				if ( get_post_type( $donate_id ) !== 'dn_donate' ) {
 					return;
 				}
+				$donate = DN_Donate::instance( $donate_id );
 				if ( $donate->has_status( 'completed' ) ) {
 					return;
 				}
-				$donate->update_status( 'donate-completed' );
+				if ( $this->is_transaction_used( $retrieve->payment_intent ) ) {
+					return;
+				}
+				// donation can be changed after the session was created, so check what was really paid
+				if ( strtolower( $retrieve->currency ) !== strtolower( $donate->currency )
+					|| $retrieve->amount_total < $this->calculate_amount( (float) $donate->total, $donate->currency ) ) {
+					if ( ! $donate->has_status( 'processing' ) ) {
+						$donate->update_status( 'donate-processing' );
+					}
+					return;
+				}
 				$donate->update_meta( 'transaction_id', $retrieve->payment_intent );
+				$donate->update_status( 'donate-completed' );
 				FP()->cart->remove_cart();
 			}
 		}
-		public function calculate_amount( $amount ) {
+		public function calculate_amount( $amount, $currency = '' ) {
 			$supported_currencies = $this->supported_currencies();
-			$currency             = donate_get_currency();
+			$currency             = $currency ? $currency : donate_get_currency();
 			if ( in_array( $currency, $supported_currencies['zero-decimal'] ) ) {
 				$amount = (int) $amount;
 			} elseif ( in_array( $currency, $supported_currencies['three-decimal'] ) ) {
@@ -253,7 +264,8 @@ if ( ! class_exists( 'DN_Payment_Stripe' ) ) {
 				$amount = $amount * 100;
 			}
 
-			return $amount;
+			// Stripe only accepts integers, and 19.99 * 100 is 1998.9999999999998
+			return (int) round( $amount );
 		}
 		public function supported_currencies() {
 			return array(

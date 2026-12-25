@@ -77,6 +77,25 @@ if ( ! class_exists( 'DN_Payment_Base' ) ) {
 		}
 
 		/**
+		 * Check a gateway transaction is already recorded for a donation.
+		 *
+		 * @param string $transaction_id
+		 *
+		 * @return bool
+		 */
+		protected function is_transaction_used( $transaction_id ) {
+			global $wpdb;
+
+			return (bool) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value = %s LIMIT 1",
+					TP_DONATE_META_DONATE . 'transaction_id',
+					$transaction_id
+				)
+			);
+		}
+
+		/**
 		 * Payment send mail.
 		 *
 		 * @return bool
