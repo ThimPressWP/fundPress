@@ -51,6 +51,10 @@
 			},
 			submited: function (res) {
                 console.log(res);
+				if (res.form === true) {
+					// donate_submit posts a form to the gateway, do not redirect
+					return;
+				}
 				if (res.status === 'success' ) {
 					if ( typeof res.redirect !== 'undefined' ) {
 						window.location.href = res.redirect;
@@ -208,7 +212,7 @@
 					var args = res.args;
 					if (Object.keys(args).length !== 0) {
 						var html = [];
-						html.push('<form id="donate_form_instead" action="' + res.url + '" method="POST">')
+						html.push('<form id="donate_form_instead" action="' + (res.redirect || res.url) + '" method="POST">')
 						$.each(args, function (name, value) {
 							html.push('<input type="hidden" name="' + name + '" value="' + value + '" />');
 						});
