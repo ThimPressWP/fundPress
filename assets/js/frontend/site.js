@@ -211,14 +211,12 @@
 					// process with authorize.net SIM payment
 					var args = res.args;
 					if (Object.keys(args).length !== 0) {
-						var html = [];
-						html.push('<form id="donate_form_instead" action="' + (res.redirect || res.url) + '" method="POST">')
+						var form = $('<form id="donate_form_instead" method="POST">').attr('action', res.redirect || res.url);
 						$.each(args, function (name, value) {
-							html.push('<input type="hidden" name="' + name + '" value="' + value + '" />');
+							form.append($('<input type="hidden">').attr({name: name, value: value}));
 						});
-						html.push('<button type="submit" class="donate-redirecting">' + res.submit_text + '</button>');
-						html.push('</form>');
-						_form.replaceWith(html.join(''));
+						form.append($('<button type="submit" class="donate-redirecting">').text(res.submit_text));
+						_form.replaceWith(form);
 						$('#donate_form_instead').submit();
 					}
 				}

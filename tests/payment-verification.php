@@ -94,6 +94,8 @@ namespace {
 	function add_filter() {}
 	function is_admin() {
 		return true; }
+	function wp_json_encode( $data ) {
+		return json_encode( $data ); }
 	function absint( $n ) {
 		return abs( (int) $n ); }
 	function sanitize_text_field( $s ) {
@@ -122,6 +124,11 @@ namespace {
 	function wp_remote_retrieve_body( $response ) {
 		return $response; }
 	function wp_safe_remote_post( $url, $params ) {
+		if ( strpos( $url, 'authorize.net' ) ) {
+			global $captured;
+			$request = json_decode( $params['body'], true )['getTransactionDetailsRequest'];
+			return "\xEF\xBB\xBF" . json_encode( 'tk' === $request['merchantAuthentication']['transactionKey'] ? array( 'transaction' => $captured ) : array( 'messages' => array( 'resultCode' => 'Error' ) ) );
+		}
 		// like PayPal: only the environment that sent the message verifies it
 		$sandbox = ! empty( $params['body']['test_ipn'] );
 		return $params['body']['cmd'] === '_notify-validate' && $sandbox === ( strpos( $url, 'sandbox' ) !== false ) ? 'VERIFIED' : 'INVALID';
@@ -188,6 +195,8 @@ namespace {
 	check( 'stripe ignores posted amount', 1000000, \Stripe\StripeClient::$created['line_items'][0]['price_data']['unit_amount'] );
 	check( 'stripe integer cents', 1999, $stripe->calculate_amount( 19.99 ) );
 	check( 'stripe zero-decimal', 500, $stripe->calculate_amount( 500.0, 'JPY' ) );
+	check( 'stripe zero-decimal rounds up', 2, $stripe->calculate_amount( 1.99, 'JPY' ) );
+	check( 'stripe special case rounds up', 200, $stripe->calculate_amount( 1.99, 'TWD' ) );
 	check( 'stripe three-decimal', 1230, $stripe->calculate_amount( 1.23, 'KWD' ) );
 
 	function stripe_return( $amount_total, $currency = 'usd', $payment_status = 'paid' ) {
@@ -236,6 +245,8 @@ namespace {
 		}
 		return DN_Donate::$current->status;
 	}
+	$captured = array( 'transactionStatus' => 'capturedPendingSettlement', 'settleAmount' => 10000 );
+	$checkout->values['authorize_transaction_key'] = 'tk';
 	check( 'authorize without signature key', 'pending', authorize_return() );
 	check( 'authorize checkout without signature key', 'failed', ( new DN_Payment_Authorize_Net() )->process( new DN_Donate() )['status'] );
 	$checkout->values['authorize_signature_key'] = $key;
@@ -243,6 +254,16 @@ namespace {
 	check( 'authorize transaction stored', '103', DN_Donate::$current->meta['transaction_id'] );
 	check( 'authorize forged', 'pending', authorize_return( array(), array( 'x_SHA2_Hash' => '' ) ) );
 	check( 'authorize tampered amount', 'pending', authorize_return( array( 'x_amount' => '1.00' ), array( 'x_amount' => '10000.00' ) ) );
+	$captured['transactionStatus'] = 'authorizedPendingCapture';
+	check( 'authorize only authorized, not captured', 'processing', authorize_return() );
+	$captured = array( 'transactionStatus' => 'settledSuccessfully', 'settleAmount' => 1 );
+	check( 'authorize captured less', 'processing', authorize_return() );
+	$captured['settleAmount'] = 10000;
+	check( 'authorize settled', 'completed', authorize_return() );
+	$checkout->values['authorize_transaction_key'] = 'wrong';
+	check( 'authorize API error', 'processing', authorize_return() );
+	$checkout->values['authorize_transaction_key'] = 'tk';
+	check( 'authorize confirmed after API error', 'completed', authorize_return( array(), array(), 'processing' ) );
 	check( 'authorize underpaid', 'processing', authorize_return( array( 'x_amount' => '1.00' ) ) );
 	check( 'authorize declined', 'pending', authorize_return( array( 'x_response_code' => '2' ) ) );
 	check( 'authorize declined keeps completed', 'completed', authorize_return( array( 'x_response_code' => '2' ), array(), 'completed' ) );

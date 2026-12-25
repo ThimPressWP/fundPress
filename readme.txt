@@ -101,9 +101,10 @@ Since the plugin is new, currently we use Facebook and Twitter as our main metho
 = 2.1.1 (2026-12-25) =
 ~ Fixed: security, gateway secret keys were visible on public pages. After updating, clear page/CDN cache and replace your Stripe secret key.
 ~ Fixed: security, Stripe, PayPal and Authorize.Net donations are completed only when the paid amount is verified.
-~ Changed: Authorize.Net now requires a Signature Key (replaces Transaction Key). Add it in the checkout settings.
+~ Changed: Authorize.Net now also requires a Signature Key in the checkout settings, and the Transaction Details API enabled in your Authorize.Net account.
 ~ Changed: PayPal pending payments are set to Processing, not Completed.
 ~ Fixed: Authorize.Net checkout form.
+~ Fixed: cart was empty on the cart and checkout pages.
 
 = 2.0.9 (2026-09-03) =
 ~ Fixed: security (Props @Shikhali Jamalzade).

@@ -120,6 +120,10 @@ if ( ! class_exists( 'DN_Cart' ) ) {
 						}
 
 						$param->product_data = get_post( $param->campaign_id );
+						// campaign can be deleted while it is in the cart
+						if ( ! $param->product_data ) {
+							continue;
+						}
 
 						$post_type     = $param->product_data->post_type;
 						$product_class = 'DN_Product_' . ucfirst( str_replace( 'dn_', '', $post_type ) );

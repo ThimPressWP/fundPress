@@ -74,10 +74,12 @@ if ( ! class_exists( 'DN_Sessions' ) ) {
 				if ( isset( $_SESSION[ $this->prefix ] ) ) {
 					return $_SESSION[ $this->prefix ];
 				} elseif ( $this->remember && isset( $_COOKIE[ $this->prefix ] ) ) {
-					$_SESSION[ $this->prefix ] = json_decode( $_COOKIE[ $this->prefix ] );
-					if ( json_last_error() !== JSON_ERROR_NONE ) {
-						throw new Exception( 'JSON decode: ' . json_last_error_msg() );
+					// WordPress adds slashes to cookies
+					$cookie = explode( '|', wp_unslash( $_COOKIE[ $this->prefix ] ), 2 );
+					if ( count( $cookie ) !== 2 || ! hash_equals( $this->sign( $cookie[1] ), $cookie[0] ) ) {
+						return array();
 					}
+					$_SESSION[ $this->prefix ] = (array) json_decode( $cookie[1], true );
 
 					return $_SESSION[ $this->prefix ];
 				}
@@ -88,9 +90,21 @@ if ( ! class_exists( 'DN_Sessions' ) ) {
 		}
 
 		/**
+		 * Sign cookie data, so the visitor can not change it.
+		 *
+		 * @param string $data
+		 *
+		 * @return string
+		 */
+		private function sign( $data ) {
+			return hash_hmac( 'sha256', $this->prefix . $data, wp_salt() );
+		}
+
+		/**
 		 * Remove session.
 		 */
 		public function remove() {
+			$this->session = array();
 			if ( isset( $_SESSION[ $this->prefix ] ) ) {
 				unset( $_SESSION[ $this->prefix ] );
 			}
@@ -115,19 +129,19 @@ if ( ! class_exists( 'DN_Sessions' ) ) {
 			$name  = sanitize_text_field( $name );
 			$value = DN_Helpper::DN_sanitize_params_submitted( $value );
 
-			$time = time();
 			if ( ! $value ) {
 				unset( $this->session[ $name ] );
-				$time = $time - $this->live_item;
 			} else {
 				$this->session[ $name ] = $value;
-				$time                   = $time + $this->live_item;
 			}
+			// one removed key must not expire the others
+			$time = $this->session ? time() + $this->live_item : time() - $this->live_item;
 
 			// save session
 			$_SESSION[ $this->prefix ] = $this->session;
 			// save cookie
-			donate_setcookie( $this->prefix, json_encode( $this->session ), $time );
+			$data = wp_json_encode( $this->session );
+			donate_setcookie( $this->prefix, $this->sign( $data ) . '|' . $data, $time );
 		}
 
 		/**

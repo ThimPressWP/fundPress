@@ -96,6 +96,36 @@ if ( ! class_exists( 'DN_Payment_Base' ) ) {
 		}
 
 		/**
+		 * Complete a donation, or set it to processing when the money is not (fully) received.
+		 *
+		 * @param DN_Donate $donate
+		 * @param string $transaction_id Empty for a test transaction without ID.
+		 * @param bool $is_paid
+		 *
+		 * @return bool True when the donation is completed by this call.
+		 */
+		protected function complete_donate( $donate, $transaction_id, $is_paid ) {
+			if ( $donate->has_status( 'completed' ) || ( $transaction_id && $this->is_transaction_used( $transaction_id ) ) ) {
+				return false;
+			}
+
+			if ( ! $is_paid ) {
+				if ( ! $donate->has_status( 'processing' ) ) {
+					$donate->update_status( 'donate-processing' );
+				}
+
+				return false;
+			}
+
+			if ( $transaction_id ) {
+				$donate->update_meta( 'transaction_id', $transaction_id );
+			}
+			$donate->update_status( 'donate-completed' );
+
+			return true;
+		}
+
+		/**
 		 * Payment send mail.
 		 *
 		 * @return bool

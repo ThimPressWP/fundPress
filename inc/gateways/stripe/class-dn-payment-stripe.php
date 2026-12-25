@@ -232,34 +232,23 @@ if ( ! class_exists( 'DN_Payment_Stripe' ) ) {
 					return;
 				}
 				$donate = DN_Donate::instance( $donate_id );
-				if ( $donate->has_status( 'completed' ) ) {
-					return;
+				// the donation total can differ from the session, so check what was really paid
+				$is_paid = strtolower( $retrieve->currency ) === strtolower( $donate->currency )
+					&& $retrieve->amount_total >= $this->calculate_amount( (float) $donate->total, $donate->currency );
+				if ( $this->complete_donate( $donate, $retrieve->payment_intent, $is_paid ) ) {
+					FP()->cart->remove_cart();
 				}
-				if ( $this->is_transaction_used( $retrieve->payment_intent ) ) {
-					return;
-				}
-				// donation can be changed after the session was created, so check what was really paid
-				if ( strtolower( $retrieve->currency ) !== strtolower( $donate->currency )
-					|| $retrieve->amount_total < $this->calculate_amount( (float) $donate->total, $donate->currency ) ) {
-					if ( ! $donate->has_status( 'processing' ) ) {
-						$donate->update_status( 'donate-processing' );
-					}
-					return;
-				}
-				$donate->update_meta( 'transaction_id', $retrieve->payment_intent );
-				$donate->update_status( 'donate-completed' );
-				FP()->cart->remove_cart();
 			}
 		}
 		public function calculate_amount( $amount, $currency = '' ) {
 			$supported_currencies = $this->supported_currencies();
 			$currency             = $currency ? $currency : donate_get_currency();
 			if ( in_array( $currency, $supported_currencies['zero-decimal'] ) ) {
-				$amount = (int) $amount;
+				$amount = ceil( $amount );
 			} elseif ( in_array( $currency, $supported_currencies['three-decimal'] ) ) {
 				$amount = round( $amount, 2 ) * 1000;
 			} elseif ( in_array( $currency, $supported_currencies['special-case'] ) ) {
-				$amount = (int) $amount * 100;
+				$amount = ceil( $amount ) * 100;
 			} else {
 				$amount = $amount * 100;
 			}

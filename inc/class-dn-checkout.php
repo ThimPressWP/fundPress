@@ -46,6 +46,14 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 				/* set global posted */
 				$this->posted = $_POST;
 
+				// the lightbox form pays only for itself, not for items left in the cart
+				if ( ! empty( $this->posted['payment_process'] ) && ( isset( $this->posted['campaign_id'] ) || isset( $this->posted['donate_system'] ) ) ) {
+					foreach ( array_keys( FP()->cart->cart_contents ) as $cart_item_id ) {
+						FP()->cart->remove_cart_item( $cart_item_id );
+					}
+					FP()->cart->refresh();
+				}
+
 				// donate within campaign
 				if ( isset( $this->posted['campaign_id'] ) && is_numeric( $this->posted['campaign_id'] ) ) {
 					// get campaign
@@ -169,14 +177,8 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 
 						/* create donor */
 						$cart = FP()->cart; // cart
-						// get donate_id from cart
-						$donor_id = $cart->donor_id;
-						if ( ! $donor_id ) {
-							// create donor
-							$donor_id = DN_Donor::instance()->create_donor( $params );
-						} else {
-							$donor = DN_Donor::instance( $donor_id )->update_donor( $params );
-						}
+						// finds the donor by email or creates a new one
+						$donor_id = DN_Donor::instance()->create_donor( $params );
 
 						// is return wp error
 						if ( is_wp_error( $donor_id ) ) {
@@ -194,16 +196,8 @@ if ( ! class_exists( 'DN_Checkout' ) ) {
 						// set cart info
 						$cart->set_cart_information( $param );
 
-						$donate_id = $cart->donate_id;
-						// only a pending donation can be changed, a paid one must keep its total
-						if ( $donate_id && get_post_type( $donate_id ) === 'dn_donate' && get_post_status( $donate_id ) === 'donate-pending' ) {
-							$donate    = DN_Donate::instance( $donate_id );
-							$donate_id = $donate->update_information( $donor_id, $payment_method );
-							/* remove all old donate items */
-							$donate->remove_donate_items();
-						} else {
-							$donate_id = DN_Donate::instance()->create_donate( $donor_id, $payment_method );
-						}
+						// always a new donation: the previous one can still be paid at the gateway
+						$donate_id = DN_Donate::instance()->create_donate( $donor_id, $payment_method );
 
 						/* donate */
 						$donate = DN_Donate::instance( $donate_id );

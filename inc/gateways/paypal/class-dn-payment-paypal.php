@@ -143,7 +143,7 @@ if ( ! class_exists( 'DN_Payment_Paypal' ) ) {
 			);
 
 			$payment_status = strtolower( $ipn['payment_status'] );
-			if ( ! in_array( $payment_status, array( 'pending', 'completed' ), true ) || $donate->has_status( 'completed' ) ) {
+			if ( ! in_array( $payment_status, array( 'pending', 'completed' ), true ) ) {
 				return;
 			}
 
@@ -153,25 +153,17 @@ if ( ! class_exists( 'DN_Payment_Paypal' ) ) {
 				return;
 			}
 
-			if ( ! $ipn['txn_id'] || $this->is_transaction_used( $ipn['txn_id'] ) ) {
+			if ( ! $ipn['txn_id'] ) {
 				return;
 			}
 
 			$total   = round( (float) $donate->total, 2 );
-			$is_paid = $total > 0
+			$is_paid = $payment_status === 'completed'
+				&& $total > 0
 				&& (float) $ipn['mc_gross'] >= $total
 				&& strtoupper( $ipn['mc_currency'] ) === strtoupper( $donate->currency );
 
-			// money is not received yet, or is not enough
-			if ( $payment_status === 'pending' || ! $is_paid ) {
-				if ( ! $donate->has_status( 'processing' ) ) {
-					$donate->update_status( 'donate-processing' );
-				}
-				return;
-			}
-
-			$donate->update_meta( 'transaction_id', $ipn['txn_id'] );
-			$donate->update_status( 'donate-completed' );
+			$this->complete_donate( $donate, $ipn['txn_id'], $is_paid );
 		}
 
 		/**

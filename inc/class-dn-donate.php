@@ -105,37 +105,6 @@ if ( ! class_exists( 'DN_Donate' ) ) {
 		}
 
 		/**
-		 * Update donor information.
-		 *
-		 * @param null $donor_id
-		 * @param null $payment_method
-		 *
-		 * @return null
-		 */
-		public function update_information( $donor_id = null, $payment_method = null ) {
-			// cart
-			$cart = FP()->cart;
-
-			// remove donate with cart_contents
-			delete_post_meta( $this->id, $this->meta_prefix . 'total' );
-			delete_post_meta( $this->id, $this->meta_prefix . 'addition' );
-			delete_post_meta( $this->id, $this->meta_prefix . 'currency' );
-			delete_post_meta( $this->id, $this->meta_prefix . 'payment_method' );
-			delete_post_meta( $this->id, $this->meta_prefix . 'donor_id' );
-			delete_post_meta( $this->id, $this->meta_prefix . 'user_id' );
-
-			/* update new information */
-			update_post_meta( $this->id, $this->meta_prefix . 'total', $cart->cart_total );
-			update_post_meta( $this->id, $this->meta_prefix . 'addition', $cart->addtion_note );
-			update_post_meta( $this->id, $this->meta_prefix . 'currency', donate_get_currency() );
-			update_post_meta( $this->id, $this->meta_prefix . 'payment_method', $payment_method );
-			update_post_meta( $this->id, $this->meta_prefix . 'donor_id', $donor_id );
-			update_post_meta( $this->id, $this->meta_prefix . 'user_id', get_current_user_id() );
-
-			return $this->id;
-		}
-
-		/**
 		 * Remove all donate items.
 		 */
 		public function remove_donate_items() {

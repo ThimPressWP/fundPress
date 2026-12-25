@@ -31,6 +31,11 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 		/**
 		 * @var null
 		 */
+		protected $_transaction_key = null;
+
+		/**
+		 * @var null
+		 */
 		protected $_signature_key = null;
 
 		/**
@@ -58,6 +63,7 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 
 			$checkout               = FP()->settings->checkout;
 			$this->_api_login_id    = $checkout->get( 'authorize_api_login_id' );
+			$this->_transaction_key = $checkout->get( 'authorize_transaction_key' );
 			$this->_signature_key   = trim( (string) $checkout->get( 'authorize_signature_key' ) );
 			$this->icon             = 'icon-text-color';
 
@@ -108,6 +114,7 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 				donate_add_notice( 'error', $this->_messages[ $code ] );
 			}
 
+			// skip the API call when the customer reloads the page
 			if ( $code === 1 && ! $donate->has_status( 'completed' ) ) {
 				$this->process_approved( $donate, $response );
 			}
@@ -167,22 +174,56 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 				return;
 			}
 
-			if ( ! $is_test && $this->is_transaction_used( $response['x_trans_id'] ) ) {
-				return;
+			$total   = round( (float) $donate->total, 2 );
+			$is_paid = $total > 0
+				&& (float) $response['x_amount'] >= $total
+				&& ( $is_test || $this->get_captured_amount( $response['x_trans_id'] ) >= $total );
+
+			$this->complete_donate( $donate, $is_test ? '' : $response['x_trans_id'], $is_paid );
+		}
+
+		/**
+		 * Ask Authorize.Net how much money was captured.
+		 * The customer can change x_type to AUTH_ONLY in the payment form and no signature covers it.
+		 *
+		 * @param string $transaction_id
+		 *
+		 * @return float 0 when it is only authorized or can not be checked.
+		 */
+		protected function get_captured_amount( $transaction_id ) {
+			$is_live  = FP()->settings->checkout->get( 'environment' ) === 'production';
+			$response = wp_safe_remote_post(
+				$is_live ? 'https://api.authorize.net/xml/v1/request.api' : 'https://apitest.authorize.net/xml/v1/request.api',
+				array(
+					'timeout' => 30,
+					'headers' => array( 'Content-Type' => 'application/json' ),
+					// the API requires this order of elements
+					'body'    => wp_json_encode(
+						array(
+							'getTransactionDetailsRequest' => array(
+								'merchantAuthentication' => array(
+									'name'           => $this->_api_login_id,
+									'transactionKey' => $this->_transaction_key,
+								),
+								'transId'                => $transaction_id,
+							),
+						)
+					),
+				)
+			);
+			if ( is_wp_error( $response ) ) {
+				return 0.0;
 			}
 
-			$total = round( (float) $donate->total, 2 );
-			if ( $total <= 0 || (float) $response['x_amount'] < $total ) {
-				if ( ! $donate->has_status( 'processing' ) ) {
-					$donate->update_status( 'donate-processing' );
-				}
-				return;
+			// the API puts a UTF-8 BOM before the JSON
+			$body        = json_decode( trim( wp_remote_retrieve_body( $response ), "\xEF\xBB\xBF" ), true );
+			$transaction = isset( $body['transaction'] ) ? $body['transaction'] : array();
+			if ( ! isset( $transaction['transactionStatus'], $transaction['settleAmount'] )
+				|| ! in_array( $transaction['transactionStatus'], array( 'capturedPendingSettlement', 'settledSuccessfully' ), true ) ) {
+				return 0.0;
 			}
 
-			if ( ! $is_test ) {
-				$donate->update_meta( 'transaction_id', $response['x_trans_id'] );
-			}
-			$donate->update_status( 'donate-completed' );
+			return (float) $transaction['settleAmount'];
 		}
 
 		/**
@@ -239,6 +280,17 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 								'type'  => 'text'
 							),
 							'name'  => 'authorize_api_login_id'
+						),
+						array(
+							'type'  => 'input',
+							'label' => __( 'Transaction Key', 'fundpress' ),
+							'desc'  => __( 'Required. Transaction Details API must be enabled in Authorize.Net to confirm payments.', 'fundpress' ),
+							'atts'  => array(
+								'id'    => 'authorize_transaction_key',
+								'class' => 'authorize_transaction_key',
+								'type'  => 'text'
+							),
+							'name'  => 'authorize_transaction_key'
 						),
 						array(
 							'type'  => 'input',
@@ -324,10 +376,10 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 		 * @return array|null
 		 */
 		public function process( $donate = null, $posted = array() ) {
-			if ( ! $this->has_signature_key() ) {
+			if ( ! $this->_transaction_key || ! $this->has_signature_key() ) {
 				return array(
 					'status'  => 'failed',
-					'message' => __( 'Authorize.Net Signature Key is invalid. Please contact administrator to setup Authorize.Net payment.', 'fundpress' ),
+					'message' => __( 'Authorize.Net Transaction Key or Signature Key is invalid. Please contact administrator to setup Authorize.Net payment.', 'fundpress' ),
 				);
 			}
 
