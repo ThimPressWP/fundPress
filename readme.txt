@@ -3,7 +3,7 @@ Contributors: thimpress, thongta, leehld
 Donate link:
 Tags: donation, fundraising, charity, crowdfunding, nonprofit
 Tested up to: 7.1
-Stable tag: 2.1.0
+Stable tag: 2.1.1
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -97,6 +97,13 @@ Since the plugin is new, currently we use Facebook and Twitter as our main metho
 9. Compensate in campaign settings
 
 == Changelog ==
+
+= 2.1.1 (2026-12-25) =
+~ Fixed: security, gateway secret keys were visible on public pages. After updating, clear page/CDN cache and replace your Stripe secret key.
+~ Fixed: security, Stripe, PayPal and Authorize.Net donations are completed only when the paid amount is verified.
+~ Changed: Authorize.Net now requires a Signature Key (replaces Transaction Key). Add it in the checkout settings.
+~ Changed: PayPal pending payments are set to Processing, not Completed.
+~ Fixed: Authorize.Net checkout form.
 
 = 2.0.9 (2026-09-03) =
 ~ Fixed: security (Props @Shikhali Jamalzade).

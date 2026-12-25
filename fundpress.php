@@ -4,7 +4,7 @@
  * Plugin URI: http://thimpress.com/fundpress
  * Description: Easily build your own crowdfunding platform like Kickstarter with this free WordPress donation plugin.
  * Author: ThimPress
- * Version: 2.1.0
+ * Version: 2.1.1
  * Author URI: http://thimpress.com
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -29,7 +29,7 @@ define( 'FUNDPRESS_TEMP', FUNDPRESS_PATH . 'templates/' );
 define( 'FUNDPRESS_INC_URI', FUNDPRESS_URI . '/inc' );
 define( 'FUNDPRESS_ASSETS_URI', FUNDPRESS_URI . '/assets' );
 define( 'FUNDPRESS_LIB_URI', FUNDPRESS_INC_URI . '/libraries' );
-define( 'FUNDPRESS_VER', '2.0.1' );
+define( 'FUNDPRESS_VER', '2.1.1' );
 
 // define meta post type
 define( 'TP_DONATE_META_DONOR', 'thimpress_donor_' );
