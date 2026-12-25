@@ -31,7 +31,7 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 		/**
 		 * @var null
 		 */
-		protected $_transaction_key = null;
+		protected $_signature_key = null;
 
 		/**
 		 * api endpoint
@@ -58,7 +58,7 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 
 			$checkout               = FP()->settings->checkout;
 			$this->_api_login_id    = $checkout->get( 'authorize_api_login_id' );
-			$this->_transaction_key = $checkout->get( 'authorize_transaction_key' );
+			$this->_signature_key   = trim( (string) $checkout->get( 'authorize_signature_key' ) );
 			$this->icon             = 'icon-text-color';
 
 			// production environment
@@ -90,44 +90,119 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 				return;
 			}
 
-			if ( isset( $_POST['x_response_reason_text'] ) ) {
-				donate_add_notice( 'error', DN_Helpper::DN_sanitize_params_submitted( $_POST['x_response_reason_text'] ) );
-			}
-
-			$code = 0;
-			if ( isset( $_POST['x_response_code'] ) && array_key_exists( (int) $_POST['x_response_code'], $this->_messages ) ) {
-				$code = (int) $_POST['x_response_code'];
-			}
-
-			$amout = 0;
-			if ( isset( $_POST['x_amount'] ) ) {
-				$amout = (float) $_POST['x_amount'];
-			}
-
-			if ( ! isset( $_POST['x_invoice_num'] ) ) {
+			// only read values from this array: it is what the signature covers
+			$response = $this->get_signed_response( wp_unslash( $_POST ) );
+			if ( ! $response ) {
+				donate_add_notice( 'error', __( 'Could not verify the Authorize.Net response.', 'fundpress' ) );
 				return;
 			}
 
-			$id     = (int) $_POST['x_invoice_num'];
+			$id = absint( $response['x_invoice_num'] );
+			if ( get_post_type( $id ) !== 'dn_donate' ) {
+				return;
+			}
 			$donate = DN_Donate::instance( $id );
 
-			if ( $code === 1 ) {
-				if ( (float) $donate->total === (float) $amout ) {
-					$status = 'donate-completed';
-				} else {
-					$status = 'donate-processing';
-				}
-			} else {
-				$status = 'donate-pending';
+			$code = (int) $response['x_response_code'];
+			if ( $code !== 1 && isset( $this->_messages[ $code ] ) ) {
+				donate_add_notice( 'error', $this->_messages[ $code ] );
 			}
 
-			$donate->update_status( $status );
+			if ( $code === 1 && ! $donate->has_status( 'completed' ) ) {
+				$this->process_approved( $donate, $response );
+			}
+
 			FP()->cart->remove_cart();
 			ob_end_clean();
 
 			// redirect
 			wp_redirect( donate_get_thankyou_link( $donate->id ) );
 			exit();
+		}
+
+		/**
+		 * Get the response fields if the signature is valid.
+		 * Field order: SIM Developer Guide, "Using the HMAC SHA-512 Hash Feature".
+		 *
+		 * @param array $posted
+		 *
+		 * @return array|false
+		 */
+		protected function get_signed_response( $posted ) {
+			$fields = array(
+				'x_trans_id', 'x_test_request', 'x_response_code', 'x_auth_code', 'x_cvv2_resp_code', 'x_cavv_response',
+				'x_avs_code', 'x_method', 'x_account_number', 'x_amount', 'x_company', 'x_first_name', 'x_last_name',
+				'x_address', 'x_city', 'x_state', 'x_zip', 'x_country', 'x_phone', 'x_fax', 'x_email',
+				'x_ship_to_company', 'x_ship_to_first_name', 'x_ship_to_last_name', 'x_ship_to_address', 'x_ship_to_city',
+				'x_ship_to_state', 'x_ship_to_zip', 'x_ship_to_country', 'x_invoice_num',
+			);
+
+			$response = array();
+			foreach ( $fields as $field ) {
+				$response[ $field ] = isset( $posted[ $field ] ) && is_string( $posted[ $field ] ) ? $posted[ $field ] : '';
+				// a caret inside a value could shift signed values to other fields
+				if ( strpos( $response[ $field ], '^' ) !== false ) {
+					return false;
+				}
+			}
+
+			$hash = isset( $posted['x_SHA2_Hash'] ) && is_string( $posted['x_SHA2_Hash'] ) ? strtolower( $posted['x_SHA2_Hash'] ) : '';
+			if ( ! $this->has_signature_key() || ! hash_equals( $this->sign( '^' . implode( '^', $response ) . '^' ), $hash ) ) {
+				return false;
+			}
+
+			return $response;
+		}
+
+		/**
+		 * Update donate by a signed and approved response.
+		 *
+		 * @param DN_Donate $donate
+		 * @param array $response
+		 */
+		protected function process_approved( $donate, $response ) {
+			// the customer can switch x_test_request on in the payment form, a test transaction has no money and ID 0
+			$is_test = strtolower( $response['x_test_request'] ) === 'true' || ! (int) $response['x_trans_id'];
+			if ( $is_test && FP()->settings->checkout->get( 'environment' ) === 'production' ) {
+				return;
+			}
+
+			if ( ! $is_test && $this->is_transaction_used( $response['x_trans_id'] ) ) {
+				return;
+			}
+
+			$total = round( (float) $donate->total, 2 );
+			if ( $total <= 0 || (float) $response['x_amount'] < $total ) {
+				if ( ! $donate->has_status( 'processing' ) ) {
+					$donate->update_status( 'donate-processing' );
+				}
+				return;
+			}
+
+			if ( ! $is_test ) {
+				$donate->update_meta( 'transaction_id', $response['x_trans_id'] );
+			}
+			$donate->update_status( 'donate-completed' );
+		}
+
+		/**
+		 * Check the signature key is set and is a hex string.
+		 *
+		 * @return bool
+		 */
+		protected function has_signature_key() {
+			return ctype_xdigit( $this->_signature_key ) && strlen( $this->_signature_key ) % 2 === 0;
+		}
+
+		/**
+		 * HMAC-SHA512 with the signature key.
+		 *
+		 * @param string $text
+		 *
+		 * @return string
+		 */
+		protected function sign( $text ) {
+			return hash_hmac( 'sha512', $text, hex2bin( $this->_signature_key ) );
 		}
 
 		/**
@@ -167,14 +242,14 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 						),
 						array(
 							'type'  => 'input',
-							'label' => __( 'Transaction Key', 'fundpress' ),
-							'desc'  => __( 'Transaction key', 'fundpress' ),
+							'label' => __( 'Signature Key', 'fundpress' ),
+							'desc'  => __( 'Required. Create it in Authorize.Net: Account > Settings > API Credentials & Keys', 'fundpress' ),
 							'atts'  => array(
-								'id'    => 'authorize_transaction_key',
-								'class' => 'authorize_transaction_key',
+								'id'    => 'authorize_signature_key',
+								'class' => 'authorize_signature_key',
 								'type'  => 'text'
 							),
-							'name'  => 'authorize_transaction_key'
+							'name'  => 'authorize_signature_key'
 						)
 					)
 				)
@@ -190,22 +265,12 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 		 * @return array|mixed
 		 */
 		public function checkout_args( $donate = null, $posted = array() ) {
-			if ( ! $this->_transaction_key ) {
-				return array( 'status' => 'failed', 'message' => __( 'Transaction Key is invalid.', 'fundpress' ) );
-			}
-
 			$donor = DN_Donor::instance( $donate->donor_id );
 
 			$total = $donate->total;
 
 			$time = time();
-			if ( function_exists( 'hash_hmac' ) ) {
-				$fingerprint = hash_hmac(
-					"md5", $this->_api_login_id . "^" . $donate->id . "^" . $time . "^" . $total . "^" . donate_get_currency(), $this->_transaction_key
-				);
-			} else {
-				$fingerprint = bin2hex( mhash( MHASH_MD5, $this->_api_login_id . "^" . $donate->id . "^" . $time . "^" . $total . "^" . donate_get_currency(), $this->_transaction_key ) );
-			}
+			$fingerprint = $this->sign( $this->_api_login_id . '^' . $donate->id . '^' . $time . '^' . $total . '^' . donate_get_currency() );
 
 			$nonce = wp_create_nonce( 'donate-authorize-net-nonce' );
 
@@ -259,6 +324,13 @@ if ( ! class_exists( 'DN_Payment_Authorize_Net' ) ) {
 		 * @return array|null
 		 */
 		public function process( $donate = null, $posted = array() ) {
+			if ( ! $this->has_signature_key() ) {
+				return array(
+					'status'  => 'failed',
+					'message' => __( 'Authorize.Net Signature Key is invalid. Please contact administrator to setup Authorize.Net payment.', 'fundpress' ),
+				);
+			}
+
 			return array(
 				'status'      => 'success',
 				'form'        => true,

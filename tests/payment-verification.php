@@ -1,6 +1,6 @@
 <?php
 /**
- * Self-check of Stripe/PayPal paid amount verification, no WordPress needed.
+ * Self-check of Stripe/PayPal/Authorize.Net paid amount verification, no WordPress needed.
  * Run: php tests/payment-verification.php
  */
 namespace Stripe {
@@ -112,6 +112,11 @@ namespace {
 		return ''; }
 	function is_wp_error() {
 		return false; }
+	function wp_unslash( $value ) {
+		return array_map( 'stripslashes', $value ); }
+	function donate_add_notice() {}
+	function wp_redirect() {
+		throw new Exception( 'redirect' ); }
 	function wp_remote_retrieve_response_code() {
 		return 200; }
 	function wp_remote_retrieve_body( $response ) {
@@ -124,6 +129,7 @@ namespace {
 
 	require __DIR__ . '/../inc/abstracts/class-dn-abstract-payments.php';
 	require __DIR__ . '/../inc/gateways/paypal/class-dn-payment-paypal.php';
+	require __DIR__ . '/../inc/gateways/authorize-net/class-dn-payment-authorize-net.php';
 	require __DIR__ . '/../inc/gateways/stripe/class-dn-payment-stripe.php';
 
 	$wpdb   = new Wpdb_Stub();
@@ -204,6 +210,48 @@ namespace {
 	check( 'stripe unpaid', 'pending', stripe_return( 1000000, 'usd', 'unpaid' ) );
 	$wpdb->used = array( 'pi_1' );
 	check( 'stripe used transaction', 'pending', stripe_return( 1000000 ) );
+
+	$wpdb->used = array();
+
+	// Authorize.Net
+	$key      = str_repeat( 'AB01', 32 );
+	$checkout = FP()->settings->checkout;
+	function authorize_return( $args = array(), $tamper = array(), $status = 'pending' ) {
+		global $key;
+		DN_Donate::$current         = new DN_Donate();
+		DN_Donate::$current->status = $status;
+		// order of table 18 in the SIM Developer Guide
+		$fields = array_fill_keys( explode( ' ', 'x_trans_id x_test_request x_response_code x_auth_code x_cvv2_resp_code x_cavv_response x_avs_code x_method x_account_number x_amount x_company x_first_name x_last_name x_address x_city x_state x_zip x_country x_phone x_fax x_email x_ship_to_company x_ship_to_first_name x_ship_to_last_name x_ship_to_address x_ship_to_city x_ship_to_state x_ship_to_zip x_ship_to_country x_invoice_num' ), '' );
+		$fields = array_merge( $fields, array( 'x_trans_id' => '103', 'x_test_request' => 'false', 'x_response_code' => '1', 'x_last_name' => "O'Neil", 'x_amount' => '10000.00', 'x_invoice_num' => '7' ), $args );
+		$hash   = strtoupper( hash_hmac( 'sha512', '^' . implode( '^', $fields ) . '^', hex2bin( $key ) ) );
+		$_POST  = array_map( 'addslashes', array_merge( $fields, array( 'x_SHA2_Hash' => $hash ), $tamper ) );
+		$level  = ob_get_level();
+		try {
+			( new DN_Payment_Authorize_Net() )->verify();
+		} catch ( Exception $e ) {
+			// redirected
+		}
+		while ( ob_get_level() > $level ) {
+			ob_end_clean();
+		}
+		return DN_Donate::$current->status;
+	}
+	check( 'authorize without signature key', 'pending', authorize_return() );
+	check( 'authorize checkout without signature key', 'failed', ( new DN_Payment_Authorize_Net() )->process( new DN_Donate() )['status'] );
+	$checkout->values['authorize_signature_key'] = $key;
+	check( 'authorize full payment', 'completed', authorize_return() );
+	check( 'authorize transaction stored', '103', DN_Donate::$current->meta['transaction_id'] );
+	check( 'authorize forged', 'pending', authorize_return( array(), array( 'x_SHA2_Hash' => '' ) ) );
+	check( 'authorize tampered amount', 'pending', authorize_return( array( 'x_amount' => '1.00' ), array( 'x_amount' => '10000.00' ) ) );
+	check( 'authorize underpaid', 'processing', authorize_return( array( 'x_amount' => '1.00' ) ) );
+	check( 'authorize declined', 'pending', authorize_return( array( 'x_response_code' => '2' ) ) );
+	check( 'authorize declined keeps completed', 'completed', authorize_return( array( 'x_response_code' => '2' ), array(), 'completed' ) );
+	check( 'authorize test request on production', 'pending', authorize_return( array( 'x_test_request' => 'true', 'x_trans_id' => '0' ) ) );
+	check( 'authorize caret shift', 'pending', authorize_return( array( 'x_company' => 'a^b' ) ) );
+	$wpdb->used = array( '103' );
+	check( 'authorize used transaction', 'pending', authorize_return() );
+	$checkout->values['environment'] = 'test';
+	check( 'authorize test request on test', 'completed', authorize_return( array( 'x_test_request' => 'true', 'x_trans_id' => '0' ) ) );
 
 	exit( $failed ? 1 : 0 );
 }
